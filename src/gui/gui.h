@@ -583,6 +583,7 @@ enum FurnaceGUIWindows {
   GUI_WINDOW_USER_PRESETS,
   GUI_WINDOW_REF_PLAYER,
   GUI_WINDOW_MULTI_INS_SETUP,
+  GUI_WINDOW_PIANO_ROLL,
   GUI_WINDOW_SPOILER
 };
 
@@ -795,6 +796,7 @@ enum FurnaceGUIActions {
   GUI_ACTION_WINDOW_USER_PRESETS,
   GUI_ACTION_WINDOW_REF_PLAYER,
   GUI_ACTION_WINDOW_MULTI_INS_SETUP,
+  GUI_ACTION_WINDOW_PIANO_ROLL,
 
   GUI_ACTION_COLLAPSE_WINDOW,
   GUI_ACTION_CLOSE_WINDOW,
@@ -2440,6 +2442,10 @@ class FurnaceGUI {
   bool subSongsOpen, findOpen, spoilerOpen, patManagerOpen, sysManagerOpen, clockOpen, speedOpen;
   bool groovesOpen, xyOscOpen, memoryOpen, csPlayerOpen, cvOpen, userPresetsOpen, refPlayerOpen;
   bool multiInsSetupOpen;
+  bool pianoRollOpen;
+
+  float pianoRollZoom;
+  bool pianoRollFollow;
 
   bool cvNotSerious;
 
@@ -3128,6 +3134,10 @@ class FurnaceGUI {
   void drawUserPresets();
   void drawRefPlayer();
   void drawMultiInsSetup();
+  void drawPianoRoll();
+  void drawPianoRollNoteBlock(ImDrawList* dl, float gridBaseX, float gridBaseY, float scrollY,
+                               float noteH, float colW,
+                               int note, int startRow, int duration, ImU32 color, int ins);
 
   float drawSystemChannelInfo(const DivSysDef* whichDef, int keyHitOffset=-1, float width=-1.0f, int chanCount=-1);
   void drawSystemChannelInfoText(const DivSysDef* whichDef);
