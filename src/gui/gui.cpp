@@ -1933,7 +1933,7 @@ void FurnaceGUI::openFileDialog(FurnaceGUIFileDialogs type) {
       if (!dirExists(workingDirSong)) workingDirSong=getHomeDir();
       hasOpened=fileDialog->openLoad(
         _("Open File"),
-        {_("compatible files"), "*.fur *.dmf *.mod *.s3m *.xm *.it *.fc13 *.fc14 *.smod *.fc *.ftm *.0cc *.dnm *.eft *.fub *.tfe",
+        {_("compatible files"), "*.fur *.dmf *.mod *.s3m *.xm *.it *.fc13 *.fc14 *.smod *.fc *.ftm *.0cc *.dnm *.eft *.fub *.tfe *.mid *.midi",
          _("all files"), "*"},
         workingDirSong,
         dpiScale
@@ -2674,6 +2674,9 @@ int FurnaceGUI::load(String path) {
   if (!tutorial.importedIT && e->song.version==DIV_VERSION_IT) {
     showWarning(_("you have imported an Impulse Tracker module!\nkeep the following in mind:\n\n- Furnace is not a replacement for your IT player\n- import is not perfect. your song may sound different:\n  - envelopes have been converted to macros\n  - global volume changes are not supported\n  - channel volume changes are not supported\n  - New Note Actions (NNA) are not supported\n\nhave fun!"),GUI_WARN_IMPORT);
   }
+  if (!tutorial.importedMID && e->song.version==DIV_VERSION_MID) {
+    showWarning(_("you have imported a MIDI file!\nkeep the following in mind:\n\n- Furnace is not a MIDI sequencer\n- import is not perfect. your song may sound different:\n  - polyphonic channels are split into multiple tracker channels\n  - pitch bend, aftertouch and most CC are not imported\n  - tempo changes after the first are not imported\n  - uses Dummy sound system (no audio output)\n\nhave fun!"),GUI_WARN_IMPORT);
+  }
   return 0;
 }
 
@@ -3122,6 +3125,9 @@ void FurnaceGUI::showWarning(String what, FurnaceGUIWarnings type) {
               break;
             case DIV_VERSION_IT:
               tutorial.importedIT=true;
+              break;
+            case DIV_VERSION_MID:
+              tutorial.importedMID=true;
               break;
           }
           commitTutorial();

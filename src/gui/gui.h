@@ -2379,7 +2379,7 @@ class FurnaceGUI {
   struct Tutorial {
     bool introPlayed;
     bool protoWelcome;
-    bool importedMOD, importedS3M, importedXM, importedIT;
+    bool importedMOD, importedS3M, importedXM, importedIT, importedMID;
     bool nprFieldTrial;
     double popupTimer;
     Tutorial():
@@ -2393,6 +2393,7 @@ class FurnaceGUI {
       importedS3M(false),
       importedXM(false),
       importedIT(false),
+      importedMID(false),
       nprFieldTrial(false),
       popupTimer(10.0f) {
     }

@@ -164,6 +164,11 @@ bool DivEngine::load(unsigned char* f, size_t slen, const char* nameHint) {
     }
   }
 
+  // step 2.5: try loading as MIDI (check magic or extension)
+  if (memcmp(file,DIV_MIDI_MAGIC,4)==0) {
+    return loadMidi(file,len);
+  }
+
   // step 3: try loading as .mod or TFEv1 (if the file extension matches)
   if (extS==".tfe") {
     return loadTFMv1(file,len);

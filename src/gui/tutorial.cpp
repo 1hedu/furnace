@@ -692,6 +692,7 @@ void FurnaceGUI::syncTutorial() {
   tutorial.importedS3M=e->getConfBool("tutImportedS3M",false);
   tutorial.importedXM=e->getConfBool("tutImportedXM",false);
   tutorial.importedIT=e->getConfBool("tutImportedIT",false);
+  tutorial.importedMID=e->getConfBool("tutImportedMID",false);
   tutorial.nprFieldTrial=e->getConfBool("tutNPRFieldTrial",false);
 }
 
@@ -702,6 +703,7 @@ void FurnaceGUI::commitTutorial() {
   e->setConf("tutImportedS3M",tutorial.importedS3M);
   e->setConf("tutImportedXM",tutorial.importedXM);
   e->setConf("tutImportedIT",tutorial.importedIT);
+  e->setConf("tutImportedMID",tutorial.importedMID);
   e->setConf("tutNPRFieldTrial",tutorial.nprFieldTrial);
 }
 
