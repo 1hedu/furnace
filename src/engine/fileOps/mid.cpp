@@ -177,10 +177,15 @@ bool DivEngine::loadMidi(unsigned char* file, size_t len) {
     String songName;
 
     for (unsigned short t=0; t<trackCount; t++) {
+      // read track header - EOF here means truly incomplete file
       char trkMagic[4];
       if (reader.read(trkMagic,4)!=4) {
-        logE("premature end of file reading track %d",t);
-        throw EndOfFileException(&reader,reader.tell());
+        if (t==0) {
+          logE("premature end of file reading track %d",t);
+          throw EndOfFileException(&reader,reader.tell());
+        }
+        logW("premature end of file reading track %d header, skipping remaining tracks",t);
+        break;
       }
       if (memcmp(trkMagic,MIDI_TRACK_MAGIC,4)!=0) {
         logE("invalid track magic for track %d",t);
@@ -193,129 +198,136 @@ bool DivEngine::loadMidi(unsigned char* file, size_t len) {
       unsigned int absTick=0;
       unsigned char runningStatus=0;
 
-      while (reader.tell()<trackEnd && !reader.isEOF()) {
-        unsigned int delta=readVarLen(reader);
-        absTick+=delta;
+      // parse track events - handle EOF gracefully per-track
+      try {
+        while (reader.tell()<trackEnd && !reader.isEOF()) {
+          unsigned int delta=readVarLen(reader);
+          absTick+=delta;
 
-        unsigned char statusByte=reader.readC();
+          unsigned char statusByte=reader.readC();
 
-        // handle running status
-        if (statusByte<0x80) {
-          if (runningStatus==0) {
-            logW("data byte without running status at track %d",t);
-            continue;
-          }
-          statusByte=runningStatus;
-          reader.seek(-1,SEEK_CUR);
-        }
-
-        if (statusByte>=0x80 && statusByte<0xf0) {
-          runningStatus=statusByte;
-        }
-
-        unsigned char eventType=statusByte&0xf0;
-        unsigned char channel=statusByte&0x0f;
-
-        MidiEvent ev;
-        ev.tick=absTick;
-        ev.type=eventType;
-        ev.channel=channel;
-        ev.data1=0;
-        ev.data2=0;
-        ev.tempo=0;
-
-        switch (eventType) {
-          case MIDI_NOTE_OFF:
-            ev.data1=reader.readC();
-            ev.data2=reader.readC();
-            allEvents.push_back(ev);
-            break;
-          case MIDI_NOTE_ON:
-            ev.data1=reader.readC();
-            ev.data2=reader.readC();
-            if (ev.data2==0) {
-              ev.type=MIDI_NOTE_OFF;
+          // handle running status
+          if (statusByte<0x80) {
+            if (runningStatus==0) {
+              logW("data byte without running status at track %d",t);
+              continue;
             }
-            allEvents.push_back(ev);
-            break;
-          case MIDI_POLY_AFTERTOUCH:
-            reader.readC();
-            reader.readC();
-            break;
-          case MIDI_CONTROL_CHANGE:
-            reader.readC();
-            reader.readC();
-            break;
-          case MIDI_PROGRAM_CHANGE: {
-            ev.data1=reader.readC();
-            allEvents.push_back(ev);
-            break;
+            statusByte=runningStatus;
+            reader.seek(-1,SEEK_CUR);
           }
-          case MIDI_CHANNEL_AFTERTOUCH:
-            reader.readC();
-            break;
-          case MIDI_PITCH_BEND:
-            reader.readC();
-            reader.readC();
-            break;
-          default:
-            if (statusByte==MIDI_META) {
-              runningStatus=0;
-              unsigned char metaType=reader.readC();
-              unsigned int metaLen=readVarLen(reader);
-              size_t metaStart=reader.tell();
 
-              switch (metaType) {
-                case META_SET_TEMPO: {
-                  if (metaLen>=3) {
-                    unsigned int tempo=0;
-                    tempo|=((unsigned int)(unsigned char)reader.readC())<<16;
-                    tempo|=((unsigned int)(unsigned char)reader.readC())<<8;
-                    tempo|=(unsigned int)(unsigned char)reader.readC();
-                    ev.type=MIDI_META;
-                    ev.data1=META_SET_TEMPO;
-                    ev.tempo=tempo;
-                    allEvents.push_back(ev);
+          if (statusByte>=0x80 && statusByte<0xf0) {
+            runningStatus=statusByte;
+          }
+
+          unsigned char eventType=statusByte&0xf0;
+          unsigned char channel=statusByte&0x0f;
+
+          MidiEvent ev;
+          ev.tick=absTick;
+          ev.type=eventType;
+          ev.channel=channel;
+          ev.data1=0;
+          ev.data2=0;
+          ev.tempo=0;
+
+          switch (eventType) {
+            case MIDI_NOTE_OFF:
+              ev.data1=reader.readC();
+              ev.data2=reader.readC();
+              allEvents.push_back(ev);
+              break;
+            case MIDI_NOTE_ON:
+              ev.data1=reader.readC();
+              ev.data2=reader.readC();
+              if (ev.data2==0) {
+                ev.type=MIDI_NOTE_OFF;
+              }
+              allEvents.push_back(ev);
+              break;
+            case MIDI_POLY_AFTERTOUCH:
+              reader.readC();
+              reader.readC();
+              break;
+            case MIDI_CONTROL_CHANGE:
+              reader.readC();
+              reader.readC();
+              break;
+            case MIDI_PROGRAM_CHANGE: {
+              ev.data1=reader.readC();
+              allEvents.push_back(ev);
+              break;
+            }
+            case MIDI_CHANNEL_AFTERTOUCH:
+              reader.readC();
+              break;
+            case MIDI_PITCH_BEND:
+              reader.readC();
+              reader.readC();
+              break;
+            default:
+              if (statusByte==MIDI_META) {
+                runningStatus=0;
+                unsigned char metaType=reader.readC();
+                unsigned int metaLen=readVarLen(reader);
+                size_t metaStart=reader.tell();
+
+                switch (metaType) {
+                  case META_SET_TEMPO: {
+                    if (metaLen>=3) {
+                      unsigned int tempo=0;
+                      tempo|=((unsigned int)(unsigned char)reader.readC())<<16;
+                      tempo|=((unsigned int)(unsigned char)reader.readC())<<8;
+                      tempo|=(unsigned int)(unsigned char)reader.readC();
+                      ev.type=MIDI_META;
+                      ev.data1=META_SET_TEMPO;
+                      ev.tempo=tempo;
+                      allEvents.push_back(ev);
+                    }
+                    break;
                   }
+                  case META_TRACK_NAME: {
+                    if (metaLen>0 && songName.empty()) {
+                      char* buf=new char[metaLen+1];
+                      reader.read(buf,metaLen);
+                      buf[metaLen]=0;
+                      songName=buf;
+                      delete[] buf;
+                    }
+                    break;
+                  }
+                  case META_END_OF_TRACK:
+                    break;
+                  default:
+                    break;
+                }
+                if (!reader.seek(metaStart+metaLen,SEEK_SET)) {
                   break;
                 }
-                case META_TRACK_NAME: {
-                  if (metaLen>0 && songName.empty()) {
-                    char* buf=new char[metaLen+1];
-                    reader.read(buf,metaLen);
-                    buf[metaLen]=0;
-                    songName=buf;
-                    delete[] buf;
-                  }
-                  break;
+              } else if (statusByte==MIDI_SYSEX || statusByte==0xf7) {
+                runningStatus=0;
+                unsigned int sysLen=readVarLen(reader);
+                reader.seek(sysLen,SEEK_CUR);
+              } else if (statusByte>=0xf1 && statusByte<=0xfe) {
+                runningStatus=0;
+                switch (statusByte) {
+                  case 0xf1: reader.readC(); break;
+                  case 0xf2: reader.readC(); reader.readC(); break;
+                  case 0xf3: reader.readC(); break;
+                  default: break;
                 }
-                case META_END_OF_TRACK:
-                  break;
-                default:
-                  break;
               }
-              if (!reader.seek(metaStart+metaLen,SEEK_SET)) {
-                break;
-              }
-            } else if (statusByte==MIDI_SYSEX || statusByte==0xf7) {
-              runningStatus=0;
-              unsigned int sysLen=readVarLen(reader);
-              reader.seek(sysLen,SEEK_CUR);
-            } else if (statusByte>=0xf1 && statusByte<=0xfe) {
-              runningStatus=0;
-              switch (statusByte) {
-                case 0xf1: reader.readC(); break;
-                case 0xf2: reader.readC(); reader.readC(); break;
-                case 0xf3: reader.readC(); break;
-                default: break;
-              }
-            }
-            break;
+              break;
+          }
         }
+      } catch (EndOfFileException& e) {
+        logW("unexpected end of file in track %d, continuing with events read so far",t);
       }
 
       if (reader.tell()!=trackEnd) {
-        reader.seek(trackEnd,SEEK_SET);
+        if (trackEnd<=len) {
+          reader.seek(trackEnd,SEEK_SET);
+        }
       }
     }
 
