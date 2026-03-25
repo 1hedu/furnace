@@ -175,6 +175,10 @@ bool DivEngine::loadMidi(unsigned char* file, size_t len) {
     // parse all tracks and collect events with absolute tick times
     std::vector<MidiEvent> allEvents;
     String songName;
+    String trackNames[256]; // per-track names
+    // which MIDI channels appear in each track (for name mapping)
+    bool trackChannels[256][16];
+    memset(trackChannels,0,sizeof(trackChannels));
 
     for (unsigned short t=0; t<trackCount; t++) {
       // read track header - EOF here means truly incomplete file
@@ -235,6 +239,7 @@ bool DivEngine::loadMidi(unsigned char* file, size_t len) {
             case MIDI_NOTE_OFF:
               ev.data1=reader.readC();
               ev.data2=reader.readC();
+              if (t<256) trackChannels[t][channel]=true;
               allEvents.push_back(ev);
               break;
             case MIDI_NOTE_ON:
@@ -243,6 +248,7 @@ bool DivEngine::loadMidi(unsigned char* file, size_t len) {
               if (ev.data2==0) {
                 ev.type=MIDI_NOTE_OFF;
               }
+              if (t<256) trackChannels[t][channel]=true;
               allEvents.push_back(ev);
               break;
             case MIDI_POLY_AFTERTOUCH:
@@ -250,8 +256,9 @@ bool DivEngine::loadMidi(unsigned char* file, size_t len) {
               reader.readC();
               break;
             case MIDI_CONTROL_CHANGE:
-              reader.readC();
-              reader.readC();
+              ev.data1=reader.readC();
+              ev.data2=reader.readC();
+              allEvents.push_back(ev);
               break;
             case MIDI_PROGRAM_CHANGE: {
               ev.data1=reader.readC();
@@ -262,8 +269,9 @@ bool DivEngine::loadMidi(unsigned char* file, size_t len) {
               reader.readC();
               break;
             case MIDI_PITCH_BEND:
-              reader.readC();
-              reader.readC();
+              ev.data1=reader.readC();
+              ev.data2=reader.readC();
+              allEvents.push_back(ev);
               break;
             default:
               if (statusByte==MIDI_META) {
@@ -287,11 +295,12 @@ bool DivEngine::loadMidi(unsigned char* file, size_t len) {
                     break;
                   }
                   case META_TRACK_NAME: {
-                    if (metaLen>0 && songName.empty()) {
+                    if (metaLen>0) {
                       char* buf=new char[metaLen+1];
                       reader.read(buf,metaLen);
                       buf[metaLen]=0;
-                      songName=buf;
+                      if (songName.empty()) songName=buf;
+                      if (t<256) trackNames[t]=buf;
                       delete[] buf;
                     }
                     break;
@@ -376,6 +385,8 @@ bool DivEngine::loadMidi(unsigned char* file, size_t len) {
         channelUsed[ev.channel]=true;
         if (channelCurPoly[ev.channel]>0) channelCurPoly[ev.channel]--;
       } else if (ev.type==MIDI_PROGRAM_CHANGE) {
+        channelUsed[ev.channel]=true;
+      } else if (ev.type==MIDI_CONTROL_CHANGE || ev.type==MIDI_PITCH_BEND) {
         channelUsed[ev.channel]=true;
       }
     }
@@ -491,6 +502,20 @@ bool DivEngine::loadMidi(unsigned char* file, size_t len) {
       ds.systemFlags[i].set("clockSel",0); // NTSC 7.67 MHz
     }
 
+    // map track names to MIDI channels
+    String channelName[16];
+    for (int mc=0; mc<16; mc++) {
+      if (!channelUsed[mc]) continue;
+      // find the first track that uses this channel and has a name
+      int maxTrk=(trackCount<256)?trackCount:256;
+      for (int ti=0; ti<maxTrk; ti++) {
+        if (trackChannels[ti][mc] && !trackNames[ti].empty()) {
+          channelName[mc]=trackNames[ti];
+          break;
+        }
+      }
+    }
+
     // channel names
     for (int mc=0; mc<16; mc++) {
       if (!channelUsed[mc]) continue;
@@ -501,7 +526,14 @@ bool DivEngine::loadMidi(unsigned char* file, size_t len) {
         if (ch>=totalTrackerCh) break;
         ds.subsong[0]->chanShow[ch]=true;
         ds.subsong[0]->chanShowChanOsc[ch]=true;
-        if (mc==9) {
+        if (!channelName[mc].empty()) {
+          if (count>1) {
+            ds.subsong[0]->chanName[ch]=fmt::sprintf("%s %d",channelName[mc],j+1);
+          } else {
+            ds.subsong[0]->chanName[ch]=channelName[mc];
+          }
+          ds.subsong[0]->chanShortName[ch]=fmt::sprintf("M%d.%d",mc+1,j+1);
+        } else if (mc==9) {
           ds.subsong[0]->chanName[ch]=fmt::sprintf("Drums %d",j+1);
           ds.subsong[0]->chanShortName[ch]=fmt::sprintf("D%d",j+1);
         } else {
@@ -541,6 +573,28 @@ bool DivEngine::loadMidi(unsigned char* file, size_t len) {
       }
     }
 
+    // find track name for each GM family based on channel usage
+    String familyTrackName[17];
+    for (int mc=0; mc<16; mc++) {
+      if (!channelUsed[mc] || channelName[mc].empty()) continue;
+      if (mc==9) {
+        if (familyTrackName[16].empty()) familyTrackName[16]=channelName[mc];
+      }
+      // associate this channel's name with whatever program family it first uses
+      // (scan events for first program change on this channel)
+      int prog=0;
+      for (size_t ei=0; ei<allEvents.size(); ei++) {
+        if (allEvents[ei].type==MIDI_PROGRAM_CHANGE && allEvents[ei].channel==mc) {
+          prog=allEvents[ei].data1;
+          break;
+        }
+      }
+      int fam=prog/8;
+      if (mc!=9 && familyTrackName[fam].empty()) {
+        familyTrackName[fam]=channelName[mc];
+      }
+    }
+
     int familyToIns[17];
     memset(familyToIns,0,sizeof(familyToIns));
     int insIdx=0;
@@ -548,7 +602,11 @@ bool DivEngine::loadMidi(unsigned char* file, size_t len) {
       if (familySeen[f]) {
         DivInstrument* ins=new DivInstrument;
         applyFMPatch(ins,gmFamilyPatches[f]);
-        ins->name=fmt::sprintf("GM %s",gmFamilyNames[f]);
+        if (!familyTrackName[f].empty()) {
+          ins->name=fmt::sprintf("%s (GM %s)",familyTrackName[f],gmFamilyNames[f]);
+        } else {
+          ins->name=fmt::sprintf("GM %s",gmFamilyNames[f]);
+        }
         ds.ins.push_back(ins);
         familyToIns[f]=insIdx;
         insIdx++;
@@ -575,6 +633,18 @@ bool DivEngine::loadMidi(unsigned char* file, size_t len) {
 
     memset(channelProgram,0,sizeof(channelProgram));
 
+    // per-channel CC state for volume scaling
+    int ccVolume[16];    // CC7 (0-127)
+    int ccExpression[16]; // CC11 (0-127)
+    for (int mc=0; mc<16; mc++) {
+      ccVolume[mc]=100;    // GM default
+      ccExpression[mc]=127; // GM default
+    }
+
+    // track max effect columns used per tracker channel
+    int maxEffectCol[DIV_MAX_CHANS];
+    memset(maxEffectCol,0,sizeof(maxEffectCol));
+
     // place events into patterns
     for (size_t i=0; i<allEvents.size(); i++) {
       const MidiEvent& ev=allEvents[i];
@@ -592,12 +662,92 @@ bool DivEngine::loadMidi(unsigned char* file, size_t len) {
       }
 
       if (ev.type==MIDI_META) continue;
-      if (ev.type!=MIDI_NOTE_ON && ev.type!=MIDI_NOTE_OFF) continue;
 
       int mc=ev.channel;
       if (midiChToTrackerCh[mc]<0) continue;
       int baseTracker=midiChToTrackerCh[mc];
       int polyCount=midiChTrackerCount[mc];
+
+      // CC events: apply to first voice of this MIDI channel
+      if (ev.type==MIDI_CONTROL_CHANGE) {
+        int ccNum=ev.data1;
+        int ccVal=ev.data2;
+        int ch=baseTracker; // CC goes on first voice
+        if (ch>=totalTrackerCh) continue;
+
+        DivPattern* pat=ds.subsong[0]->pat[ch].getPattern(patIdx,true);
+
+        switch (ccNum) {
+          case 7: { // volume
+            ccVolume[mc]=ccVal;
+            // scale velocity: (CC7 * CC11) / 127
+            int vol=(ccVolume[mc]*ccExpression[mc])/127;
+            pat->newData[patRow][DIV_PAT_VOL]=vol;
+            break;
+          }
+          case 11: { // expression
+            ccExpression[mc]=ccVal;
+            int vol=(ccVolume[mc]*ccExpression[mc])/127;
+            pat->newData[patRow][DIV_PAT_VOL]=vol;
+            break;
+          }
+          case 10: { // pan
+            // MIDI pan 0-127 -> Furnace 0x80 effect 0x00-0xFF
+            int furnacePan=(ccVal*255)/127;
+            if (furnacePan>255) furnacePan=255;
+            // find a free effect column on this row
+            int fxCol=0;
+            while (fxCol<DIV_MAX_EFFECTS && pat->newData[patRow][DIV_PAT_FX(fxCol)]>=0) fxCol++;
+            if (fxCol<DIV_MAX_EFFECTS) {
+              pat->newData[patRow][DIV_PAT_FX(fxCol)]=0x80;
+              pat->newData[patRow][DIV_PAT_FXVAL(fxCol)]=furnacePan;
+              if (fxCol>=maxEffectCol[ch]) maxEffectCol[ch]=fxCol+1;
+            }
+            break;
+          }
+          case 1: { // mod wheel -> vibrato
+            // MIDI 0-127 -> vibrato depth 0-F, speed fixed at 4
+            int depth=(ccVal*15)/127;
+            int fxCol=0;
+            while (fxCol<DIV_MAX_EFFECTS && pat->newData[patRow][DIV_PAT_FX(fxCol)]>=0) fxCol++;
+            if (fxCol<DIV_MAX_EFFECTS) {
+              pat->newData[patRow][DIV_PAT_FX(fxCol)]=0x04;
+              pat->newData[patRow][DIV_PAT_FXVAL(fxCol)]=(ccVal>0)?((4<<4)|depth):0;
+              if (fxCol>=maxEffectCol[ch]) maxEffectCol[ch]=fxCol+1;
+            }
+            break;
+          }
+          default:
+            break;
+        }
+        continue;
+      }
+
+      // pitch bend: apply to all active voices on this channel
+      if (ev.type==MIDI_PITCH_BEND) {
+        // 14-bit value: 8192=center, range +-2 semitones by default
+        int bendVal=(ev.data2<<7)|ev.data1;
+        // map to Furnace fine pitch: 0x80=center
+        int furnacePitch=0x80+((bendVal-8192)*0x7F)/8192;
+        if (furnacePitch<0) furnacePitch=0;
+        if (furnacePitch>255) furnacePitch=255;
+
+        for (int v=0; v<polyCount; v++) {
+          int ch=baseTracker+v;
+          if (ch>=totalTrackerCh) break;
+          DivPattern* pat=ds.subsong[0]->pat[ch].getPattern(patIdx,true);
+          int fxCol=0;
+          while (fxCol<DIV_MAX_EFFECTS && pat->newData[patRow][DIV_PAT_FX(fxCol)]>=0) fxCol++;
+          if (fxCol<DIV_MAX_EFFECTS) {
+            pat->newData[patRow][DIV_PAT_FX(fxCol)]=0xe5;
+            pat->newData[patRow][DIV_PAT_FXVAL(fxCol)]=furnacePitch;
+            if (fxCol>=maxEffectCol[ch]) maxEffectCol[ch]=fxCol+1;
+          }
+        }
+        continue;
+      }
+
+      if (ev.type!=MIDI_NOTE_ON && ev.type!=MIDI_NOTE_OFF) continue;
 
       if (ev.type==MIDI_NOTE_ON) {
         // find a free voice
@@ -632,9 +782,11 @@ bool DivEngine::loadMidi(unsigned char* file, size_t len) {
           pat->newData[patRow][DIV_PAT_INS]=programToIns[channelProgram[mc]];
         }
 
-        // velocity to volume
-        // YM2612 volume range is 0-127
-        pat->newData[patRow][DIV_PAT_VOL]=ev.data2;
+        // velocity scaled by CC7*CC11
+        int vel=ev.data2;
+        int vol=(vel*ccVolume[mc]*ccExpression[mc])/(127*127);
+        if (vol>127) vol=127;
+        pat->newData[patRow][DIV_PAT_VOL]=vol;
 
       } else if (ev.type==MIDI_NOTE_OFF) {
         int voiceIdx=-1;
@@ -659,9 +811,12 @@ bool DivEngine::loadMidi(unsigned char* file, size_t len) {
       }
     }
 
-    // set effect columns
+    // set effect columns based on what was actually used
     for (int ch=0; ch<totalTrackerCh; ch++) {
-      ds.subsong[0]->pat[ch].effectCols=1;
+      int cols=maxEffectCol[ch];
+      if (cols<1) cols=1;
+      if (cols>DIV_MAX_EFFECTS) cols=DIV_MAX_EFFECTS;
+      ds.subsong[0]->pat[ch].effectCols=cols;
     }
 
     // finalize
