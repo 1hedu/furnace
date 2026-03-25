@@ -18,6 +18,7 @@
  */
 
 #include "fileOpsCommon.h"
+#include "../../fileutils.h"
 
 // MIDI event types
 #define MIDI_NOTE_OFF 0x80
@@ -127,6 +128,41 @@ static const char* gmFamilyNames[17]={
   "Synth FX", "Ethnic", "Percussive", "Sound FX",
   "Drums"
 };
+
+// GM family -> OPN instrument subdirectory
+static const char* gmFamilyOPNDir[17]={
+  "keys", "percussion", "keys", "guitar",
+  "bass", "strings", "strings", "horn",
+  "wind", "wind", "synth", "synth",
+  "effect", "percussion", "percussion", "effect",
+  "drums"
+};
+
+// default .fui file to load for each GM family
+static const char* gmFamilyOPNDefault[17]={
+  "Piano.fui", "Marimba.fui", "Organ 3.fui", "ElectricGuitar.fui",
+  "Bass.fui", "String.fui", "Slow Strings.fui", "Trumpet 1.fui",
+  "Clarinet.fui", "BottleBlow.fui", "Metallic FM Lead.fui", "Kirby SNES Synth Pad.fui",
+  "weird.fui", "Kalimba.fui", "BellMD.fui", "Wind.fui",
+  "Drum.fui"
+};
+
+// try to find the OPN instruments directory
+static String findOPNInsDir() {
+#ifdef FURNACE_DATADIR
+  String ddPath=FURNACE_DATADIR;
+  ddPath+=DIR_SEPARATOR_STR;
+  ddPath+="instruments";
+  ddPath+=DIR_SEPARATOR_STR;
+  ddPath+="OPN";
+  if (dirExists(ddPath.c_str())) return ddPath;
+#endif
+  // try relative paths for dev builds
+  if (dirExists("instruments" DIR_SEPARATOR_STR "OPN")) {
+    return "instruments" DIR_SEPARATOR_STR "OPN";
+  }
+  return "";
+}
 
 bool DivEngine::loadMidi(unsigned char* file, size_t len) {
   struct InvalidHeaderException {};
@@ -595,11 +631,51 @@ bool DivEngine::loadMidi(unsigned char* file, size_t len) {
       }
     }
 
+    // try to load real OPN .fui patches from bundled instruments
+    String opnInsDir=findOPNInsDir();
+    bool hasOPNIns=!opnInsDir.empty();
+    if (hasOPNIns) {
+      logD("MIDI import: found OPN instruments at %s",opnInsDir);
+    }
+
     int familyToIns[17];
     memset(familyToIns,0,sizeof(familyToIns));
     int insIdx=0;
+
+    // save engine state that instrumentFromFile clobbers
+    String savedWarnings=warnings;
+    String savedLastError=lastError;
+
     for (int f=0; f<17; f++) {
-      if (familySeen[f]) {
+      if (!familySeen[f]) continue;
+
+      DivInstrument* loadedIns=NULL;
+
+      if (hasOPNIns) {
+        // build path: OPN/<subdir>/<default>.fui
+        String insPath=opnInsDir+DIR_SEPARATOR_STR+gmFamilyOPNDir[f]+DIR_SEPARATOR_STR+gmFamilyOPNDefault[f];
+
+        if (fileExists(insPath.c_str())==1) {
+          std::vector<DivInstrument*> loaded=instrumentFromFile(insPath.c_str(),false,true);
+          if (!loaded.empty()) {
+            loadedIns=loaded[0];
+            // free any extras (bank files can return multiple)
+            for (size_t li=1; li<loaded.size(); li++) {
+              delete loaded[li];
+            }
+            logD("MIDI import: loaded %s for GM %s",insPath,gmFamilyNames[f]);
+          }
+        }
+      }
+
+      if (loadedIns!=NULL) {
+        // use the loaded patch, update the name
+        if (!familyTrackName[f].empty()) {
+          loadedIns->name=fmt::sprintf("%s (%s)",familyTrackName[f],loadedIns->name);
+        }
+        ds.ins.push_back(loadedIns);
+      } else {
+        // fall back to hardcoded patch
         DivInstrument* ins=new DivInstrument;
         applyFMPatch(ins,gmFamilyPatches[f]);
         if (!familyTrackName[f].empty()) {
@@ -608,10 +684,15 @@ bool DivEngine::loadMidi(unsigned char* file, size_t len) {
           ins->name=fmt::sprintf("GM %s",gmFamilyNames[f]);
         }
         ds.ins.push_back(ins);
-        familyToIns[f]=insIdx;
-        insIdx++;
       }
+      familyToIns[f]=insIdx;
+      insIdx++;
     }
+
+    // restore engine state
+    warnings=savedWarnings;
+    lastError=savedLastError;
+
     ds.insLen=ds.ins.size();
 
     // map GM program number to instrument index
